@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import hashlib
 import json
@@ -19,7 +20,7 @@ VALID_DOMAINS_FILE = DATA_DIR / "resolved_domains.txt"
 # Параметры DNS-проверки
 DNS_SERVERS = ["1.1.1.1"]
 CONCURRENCY_LIMIT = 1500  # Количество одновременных DNS-запросов
-DNS_TIMEOUT = 1.2        # Таймаут на один запрос в секундах
+DNS_TIMEOUT = 1.2  # Таймаут на один запрос в секундах
 
 logging.basicConfig(
     level=logging.INFO,
@@ -122,17 +123,23 @@ async def resolve_all(domains: list[str]) -> list[str]:
     return sorted(resolved)
 
 
-async def main():
+async def main(from_raw: bool = False) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     state = load_state()
 
-    resolver = aiohttp.ThreadedResolver()
-    connector = aiohttp.TCPConnector(resolver=resolver)
-    async with aiohttp.ClientSession(connector=connector) as session:
-        content = await fetch_if_changed(session, state)
+    if from_raw:
+        if not RAW_LIST_FILE.exists():
+            raise FileNotFoundError(f"Не найден локальный файл {RAW_LIST_FILE}")
+        logging.info(f"Режим --from-raw: читаем {RAW_LIST_FILE} без скачивания.")
+        content = RAW_LIST_FILE.read_text(encoding="utf-8")
+    else:
+        resolver = aiohttp.ThreadedResolver()
+        connector = aiohttp.TCPConnector(resolver=resolver)
+        async with aiohttp.ClientSession(connector=connector) as session:
+            content = await fetch_if_changed(session, state)
 
-    if content is None:
-        return
+        if content is None:
+            return
 
     # Парсинг и конвертация в Punycode с удалением дубликатов
     raw_lines = content.splitlines()
@@ -153,8 +160,19 @@ async def main():
     logging.info(f"Готово! Сохранено {len(valid_domains)} рабочих доменов в {VALID_DOMAINS_FILE}")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Проверка резолва доменов из списка.")
+    parser.add_argument(
+        "--from-raw",
+        action="store_true",
+        help="Пересобрать resolved_domains.txt из локального data/domains_raw.lst без скачивания",
+    )
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_args()
     # На Windows aiodns требует SelectorEventLoop
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    asyncio.run(main())
+    asyncio.run(main(from_raw=args.from_raw))
